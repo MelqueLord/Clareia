@@ -29,3 +29,17 @@ export const billingEvents = sqliteTable('billing_events', {
   processedAt: integer('processed_at'),
 }, table => [index('billing_events_processed_idx').on(table.processedAt), index('billing_events_subscription_idx').on(table.providerSubscriptionId)]);
 export { user, session, account, verification, rateLimit } from './auth-schema';
+
+export const funnelEvents = sqliteTable('funnel_events', {
+  id: text('id').primaryKey(),
+  eventName: text('event_name').notNull(),
+  userId: text('user_id'),
+  anonymousId: text('anonymous_id'),
+  dedupeKey: text('dedupe_key').notNull().unique(),
+  space: text('space'),
+  valueCents: integer('value_cents'),
+  currency: text('currency').notNull().default('BRL'),
+  utmSource: text('utm_source'), utmMedium: text('utm_medium'), utmCampaign: text('utm_campaign'),
+  utmContent: text('utm_content'), utmTerm: text('utm_term'), fbclid: text('fbclid'), landingPath: text('landing_path'),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('funnel_events_event_created_idx').on(table.eventName, table.createdAt), index('funnel_events_user_created_idx').on(table.userId, table.createdAt), index('funnel_events_campaign_idx').on(table.utmCampaign)]);

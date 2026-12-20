@@ -23,5 +23,7 @@ declare namespace Cloudflare {
     ASAAS_RETURN_URL?: string;
     ASAAS_PF_PRICE_CENTS?: string;
     ASAAS_MEI_PRICE_CENTS?: string;
+    META_PIXEL_ID?: string;
+    META_CAPI_ACCESS_TOKEN?: string;
   }
 }

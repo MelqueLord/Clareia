@@ -8,7 +8,10 @@ import {
   listAsaasSubscriptionPayments,
   safeAsaasInvoiceUrl,
   validCpfCnpj,
+  asaasPriceCents,
 } from '../../../../lib/asaas';
+import { recordFunnelEvent } from '../../../../lib/funnel-server';
+import { funnelDedupeKey } from '../../../../lib/funnel-events';
 
 export const dynamic = 'force-dynamic';
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -29,7 +32,7 @@ export async function POST(req: Request) {
       const savedAt = access.subscriptionRequestedAt || requestedAt;
       await env.DB.prepare('UPDATE account_access SET subscription_requested_at=?,updated_at=? WHERE user_id=? AND subscription_requested_at IS NULL')
         .bind(savedAt, requestedAt, user.authUserId!).run();
-      return reply({ ok: true, requestedAt: savedAt, mode: 'manual' });
+      await recordFunnelEvent({event:'InitiateCheckout',userId:user.authUserId!,dedupeKey:funnelDedupeKey('InitiateCheckout',`${user.authUserId}:${savedAt}`),space:user.defaultSpace,valueCents:asaasPriceCents(user.defaultSpace)});return reply({ ok: true, requestedAt: savedAt, mode: 'manual', valueCents: asaasPriceCents(user.defaultSpace) });
     }
 
     const body = await req.json().catch(() => ({})) as { cpfCnpj?: string };
@@ -42,7 +45,7 @@ export async function POST(req: Request) {
       const listed = await listAsaasSubscriptionPayments(row.provider_subscription_id);
       const openPayment = listed.data.find(payment => ['PENDING', 'OVERDUE'].includes(payment.status) && safeAsaasInvoiceUrl(payment.invoiceUrl));
       const checkoutUrl = safeAsaasInvoiceUrl(openPayment?.invoiceUrl);
-      if (checkoutUrl) return reply({ ok: true, requestedAt: access.subscriptionRequestedAt || requestedAt, mode: 'asaas', checkoutUrl });
+      if (checkoutUrl) { const at=access.subscriptionRequestedAt || requestedAt; await recordFunnelEvent({event:'InitiateCheckout',userId:user.authUserId!,dedupeKey:funnelDedupeKey('InitiateCheckout',`${user.authUserId}:${at}`),space:user.defaultSpace,valueCents:asaasPriceCents(user.defaultSpace)}); return reply({ ok: true, requestedAt: at, mode: 'asaas', checkoutUrl, valueCents: asaasPriceCents(user.defaultSpace) }); }
       return reply({ error: 'Sua assinatura já foi criada. Aguarde a atualização da cobrança ou fale com o suporte.' }, 409);
     }
 
@@ -80,7 +83,7 @@ export async function POST(req: Request) {
         WHERE user_id=?
       `).bind(customer.id, subscription.id, requestedAt, requestedAt, user.authUserId!).run();
       if (!checkoutUrl) return reply({ error: 'A assinatura foi criada, mas a página de pagamento ainda está sendo preparada. Tente novamente em instantes.' }, 503);
-      return reply({ ok: true, requestedAt, mode: 'asaas', checkoutUrl });
+      await recordFunnelEvent({event:'InitiateCheckout',userId:user.authUserId!,dedupeKey:funnelDedupeKey('InitiateCheckout',`${user.authUserId}:${requestedAt}`),space:user.defaultSpace,valueCents:asaasPriceCents(user.defaultSpace)});return reply({ ok: true, requestedAt, mode: 'asaas', checkoutUrl, valueCents: asaasPriceCents(user.defaultSpace) });
     } finally {
       await env.DB.prepare('DELETE FROM job_locks WHERE id=?').bind(lockId).run();
     }

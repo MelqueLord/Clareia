@@ -5,6 +5,8 @@ import type { FinanceData, Space } from '../../../lib/model';
 import { saveSchema } from '../../../lib/validation';
 import { demoAccess, getAccountAccess } from '../../../lib/trial';
 import { isTrialAdmin } from '../../../lib/trial-admin';
+import { recordFunnelEvent } from '../../../lib/funnel-server';
+import { funnelDedupeKey } from '../../../lib/funnel-events';
 export const dynamic='force-dynamic';
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 function allowed(req:Request){const origin=req.headers.get('origin');return !origin||origin===new URL(req.url).origin;}
@@ -70,7 +72,7 @@ export async function POST(req:Request){
   const raw=await req.text();if(raw.length>2000000)return reply({error:'Limite de dados excedido.'},413);
   const parsed=saveSchema.safeParse(JSON.parse(raw));if(!parsed.success)return reply({error:parsed.error.issues[0]?.message||'Dados inválidos.'},400);
   const data=scopedData(parsed.data.data as FinanceData,user.defaultSpace),{revision,mutationId,action}=parsed.data,now=new Date().toISOString();
-  const existing=await env.DB.prepare('SELECT revision,mutation_id FROM finance_documents WHERE user_id=?').bind(user.userId).first<{revision:number;mutation_id:string}>();
+  const existing=await env.DB.prepare('SELECT payload,revision,mutation_id FROM finance_documents WHERE user_id=?').bind(user.userId).first<{payload:string;revision:number;mutation_id:string}>();
   if(existing?.mutation_id===mutationId)return reply({revision:existing.revision,updatedAt:now});
   if((existing?.revision||0)!==revision)return reply({error:'Seus dados mudaram em outro aparelho. Recarregue antes de salvar.'},409);
   const payload=JSON.stringify(data),next=revision+1;
@@ -85,7 +87,9 @@ export async function POST(req:Request){
    if(winner?.mutation_id===mutationId)return reply({revision:winner.revision,updatedAt:winner.updated_at});
    return reply({error:'Conflito de edição. Recarregue a página.'},409);
   }
-  return reply({revision:next,updatedAt:now});
+  let activated=false;
+  try{const before=existing?JSON.parse(existing.payload) as FinanceData:null;if((before?.transactions?.length||0)===0&&data.transactions.length>0)activated=await recordFunnelEvent({event:'AtivacaoClareia',userId:user.authUserId!,dedupeKey:funnelDedupeKey('AtivacaoClareia',user.authUserId!),space:user.defaultSpace});}catch{}
+  return reply({revision:next,updatedAt:now,activated});
  }catch{return reply({error:'Não foi possível salvar. Seus dados não foram confirmados.'},500);}
 }
 export async function DELETE(req:Request){
