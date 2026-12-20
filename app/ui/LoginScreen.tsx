@@ -1,10 +1,11 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, BarChart3, Building2, Check, CheckCircle2, Compass, Download, Eye, EyeOff, FileText, LockKeyhole, Mic, ShieldCheck, Sparkles, Target, Wallet } from 'lucide-react';
 import { authClient } from '../../lib/auth-client';
 import type { Space } from '../../lib/model';
 import InstallAppCard from './InstallAppCard';
+import { anonymousId, trackFunnel } from '../../lib/funnel-client';
 
 type InstallPrompt = { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }> };
 
@@ -26,6 +27,7 @@ export default function LoginScreen({ onLogin, installPrompt, onInstallUsed }: {
   const [error, setError] = useState('');
 
   const profileName = profile === 'mei' ? 'MEI' : 'pessoa física';
+  useEffect(() => { trackFunnel('ViewContent', { subject: `${anonymousId()}:${window.location.pathname}:${new Date().toISOString().slice(0, 10)}` }); }, []);
 
   function choose(p: Space) {
     setProfile(p);
@@ -69,6 +71,7 @@ export default function LoginScreen({ onLogin, installPrompt, onInstallUsed }: {
         throw new Error(`Este e-mail já está cadastrado para ${accountSpace === 'mei' ? 'MEI' : 'pessoa física'}. Escolha esse acesso para entrar.`);
       }
       if (!result.data?.user) throw new Error(mode === 'signup' ? 'Não foi possível iniciar seu teste. Tente novamente.' : 'Não recebemos a confirmação da sua conta. Tente novamente.');
+      if (mode === 'signup') trackFunnel('CompleteRegistration', { subject: result.data.user.id, space: profile });
       onLogin();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível entrar. Tente novamente.');

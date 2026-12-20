@@ -1,5 +1,7 @@
 import { env } from 'cloudflare:workers';
-import { webhookTokenIsValid, type AsaasWebhookPayload } from '../../../../lib/asaas';
+import { asaasPriceCents, webhookTokenIsValid, type AsaasWebhookPayload } from '../../../../lib/asaas';
+import { recordFunnelEvent, sendMetaPurchase } from '../../../../lib/funnel-server';
+import { funnelDedupeKey } from '../../../../lib/funnel-events';
 
 export const dynamic = 'force-dynamic';
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -37,11 +39,11 @@ export async function POST(req: Request) {
 
   const referenceUserId = userIdFromReference(payload.payment?.externalReference || payload.subscription?.externalReference);
   const account = subscriptionId
-    ? await env.DB.prepare('SELECT user_id,billing_period_ends_at FROM account_access WHERE provider_subscription_id=?')
-      .bind(subscriptionId).first<{ user_id: string; billing_period_ends_at: number | null }>()
+    ? await env.DB.prepare('SELECT a.user_id,a.billing_period_ends_at,u.space,u.email FROM account_access a JOIN user u ON u.id=a.user_id WHERE a.provider_subscription_id=?')
+      .bind(subscriptionId).first<{ user_id: string; billing_period_ends_at: number | null; space: 'pf'|'mei'; email: string }>()
     : referenceUserId
-      ? await env.DB.prepare('SELECT user_id,billing_period_ends_at FROM account_access WHERE user_id=?')
-        .bind(referenceUserId).first<{ user_id: string; billing_period_ends_at: number | null }>()
+      ? await env.DB.prepare('SELECT a.user_id,a.billing_period_ends_at,u.space,u.email FROM account_access a JOIN user u ON u.id=a.user_id WHERE a.user_id=?')
+        .bind(referenceUserId).first<{ user_id: string; billing_period_ends_at: number | null; space: 'pf'|'mei'; email: string }>()
       : null;
 
   if (!account) return reply({ ok: true, matched: false });
@@ -64,6 +66,9 @@ export async function POST(req: Request) {
       SET status='active',billing_period_ends_at=MAX(COALESCE(billing_period_ends_at,0),?),provider_payment_id=?,subscription_requested_at=NULL,updated_at=?
       WHERE user_id=? AND (provider_payment_id IS NULL OR provider_payment_id<>?)
     `).bind(paidUntil(now), paymentId, now, account.user_id, paymentId).run();
+    const valueCents = payload.payment?.value && payload.payment.value > 0 ? Math.round(payload.payment.value * 100) : asaasPriceCents(account.space);
+    const inserted = await recordFunnelEvent({ event: 'Purchase', userId: account.user_id, dedupeKey: funnelDedupeKey('Purchase', paymentId!), space: account.space, valueCents });
+    if (inserted) await sendMetaPurchase({ paymentId: paymentId!, userId: account.user_id, space: account.space, valueCents, email: account.email });
   } else if (overdueEvents.has(payload.event)) {
     await env.DB.prepare(`
       UPDATE account_access SET status='past_due',updated_at=?
